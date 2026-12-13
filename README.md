@@ -5,6 +5,9 @@ program or device on the network (lighting, visuals, a microcontroller, a script
 on one UDP port, without building Link in.
 
 It **only follows** the session. It never changes the tempo or moves the beat, so it can't affect anyone's decks or set.
+While no other Link app is around it joins Link only briefly every few seconds, with a brand-new session each time.
+Link keeps the older of two sessions, so the bridge's placeholder tempo (120 BPM) doesn't reach a DJ app that turns
+Link on later. Turning Link on in the DJ app before starting the bridge is still the safest order.
 
 ## Using It
 
@@ -25,10 +28,14 @@ OSC 1.0, sent by UDP broadcast to `255.255.255.255`, port **9101**, 20 times a s
 
 | Address | Types | Arguments |
 |---|---|---|
-| `/link/state` | `,iiddd` | protocol version (1), Link peers (other apps in the session), BPM, beat (quantum 4, at the bridge's time), the bridge's clock in seconds |
+| `/link/state` | `,iidddi` | protocol version (1), Link peers (other apps in the session), BPM, beat (quantum 4, at the bridge's time), the bridge's clock in seconds, playing (Link start/stop: 1 playing, 0 stopped) |
 
 - Later versions only add arguments at the end.
 - With 0 peers there is no session to follow (the bridge is alone).
+- `playing` is Link's start/stop state. Not every DJ app sends start/stop, so treat 0 as "stopped" only after you
+  have seen 1 in the same session. (0.1.0 sent five arguments, without `playing`.)
+- The session keeps ticking after the DJ stops (for example at a DJ change). A listener that also hears the music
+  can check that the music still sits on Link's beat and stop following Link when it doesn't.
 - The bridge's clock isn't yours. To place the beat on your own clock, keep the smallest `(arrival time - bridge
   clock)` seen over the last few seconds as the offset: the network delays a packet, it never speeds it up, so the
   least-delayed packet gives an offset that Wi-Fi jitter doesn't move. Then the beat at your time `now` is
@@ -44,7 +51,7 @@ cmake -S link-udp-bridge -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-`build/fake_dj [BPM] [SECONDS]` is a stand-in Link peer for testing without DJ software. Windows and macOS builds are
+`build/fake_dj [BPM] [SECONDS] [stop]` is a stand-in Link peer for testing without DJ software (`stop`: it starts playing, then stops halfway, like a DJ ending a set). Windows and macOS builds are
 made by GitHub Actions when a `v*` tag is pushed.
 
 ## Licence

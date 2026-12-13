@@ -5,7 +5,8 @@
 // Follower only: it never sets the session's tempo or moves its beat, so it can't pull anyone's decks.
 //
 // Sends 20 times a second, by UDP broadcast to port 9101 (or to one address with --to), one OSC 1.0 message:
-//   /link/state ,iiddd  version (1), peers, bpm, beat (quantum 4, at the bridge's time), bridge time (s)
+//   /link/state ,iidddi  version (1), peers, bpm, beat (quantum 4, at the bridge's time), bridge time (s),
+//                       playing (the session's start/stop: 1 playing, 0 stopped or not sent by any app)
 //
 // Licence: GPL-2.0-or-later (it uses Ableton Link, GPL-2.0-or-later). See LICENSE.
 
@@ -45,6 +46,7 @@ namespace {
 constexpr int PORT = 9101;
 constexpr double QUANTUM = 4.0;
 constexpr int PROTOCOL = 1;
+constexpr int PROBE_MS = 1500, CYCLE_MS = 5000;
 std::atomic<bool> running{true};
 
 void put_padded(std::vector<uint8_t>& o, const char* s) {
@@ -61,15 +63,16 @@ void put_double(std::vector<uint8_t>& o, double d) {
     put_be(o, u, 8);
 }
 
-std::vector<uint8_t> packet(int peers, double bpm, double beat, double t) {
+std::vector<uint8_t> packet(int peers, double bpm, double beat, double t, bool playing) {
     std::vector<uint8_t> o;
     put_padded(o, "/link/state");
-    put_padded(o, ",iiddd");
+    put_padded(o, ",iidddi");
     put_be(o, (uint32_t)PROTOCOL, 4);
     put_be(o, (uint32_t)peers, 4);
     put_double(o, bpm);
     put_double(o, beat);
     put_double(o, t);
+    put_be(o, playing ? 1u : 0u, 4);
     return o;
 }
 
@@ -125,6 +128,7 @@ int main(int argc, char** argv) {
     }
 
     ableton::Link link(120.0);   // (our own tempo until we find the session; we never change the session's)
+    link.enableStartStopSync(true);   // (to hear the session's start/stop; we never start or stop it)
     link.enable(true);
     std::printf("Link UDP Bridge %s\n", BRIDGE_VERSION);
     std::printf("Sending to %s, port %d. Leave this window open while you play; Ctrl+C to stop.\n\n", to.c_str(), PORT);
@@ -132,22 +136,36 @@ int main(int argc, char** argv) {
 
     int last_peers = -1, ticks = 0, errors = 0;
     const auto start = link.clock().micros();
+    auto fresh_at = start;
     while (running) {
-        const auto now = link.clock().micros();
+        auto now = link.clock().micros();
+        // Alone, the bridge is in Link only PROBE_MS out of every CYCLE_MS, starting a new session each time (Link does
+        // on every switch-on). Link merges two sessions into the OLDER one, so a DJ app that turns Link on while the
+        // bridge is out of the session, or has had it on for longer than the probe, keeps its own tempo: the bridge's
+        // placeholder 120 BPM doesn't reach the DJ's decks. Once it finds a peer, it stays.
+        if (link.numPeers() == 0) {
+            const auto age = now - fresh_at;
+            if (link.isEnabled() && age > std::chrono::milliseconds(PROBE_MS)) link.enable(false);
+            if (!link.isEnabled() && age > std::chrono::milliseconds(CYCLE_MS)) {
+                link.enable(true);
+                fresh_at = now;
+            }
+        }
         const auto state = link.captureAppSessionState();   // (read only: never committed back)
         const int peers = (int)link.numPeers();
         const double bpm = state.tempo();
         const double beat = state.beatAtTime(now, QUANTUM);
         const double t = std::chrono::duration<double>(now - start).count();
-        const auto pk = packet(peers, bpm, beat, t);
+        const bool playing = state.isPlaying();
+        const auto pk = packet(peers, bpm, beat, t, playing);
         if (sendto(s, (const char*)pk.data(), (int)pk.size(), 0, (sockaddr*)&dest, sizeof dest) < 0) ++errors;
         if (peers != last_peers || ticks % 20 == 0) {
             if (peers == 0)
                 std::printf("\rNo Link session found yet (turn on Link in rekordbox)              ");
             else
-                std::printf("\rLink: %d %s, %6.2f BPM, beat %d of 4%s          ", peers, peers == 1 ? "app" : "apps", bpm,
+                std::printf("\rLink: %d %s, %6.2f BPM, beat %d of 4%s%s          ", peers, peers == 1 ? "app" : "apps", bpm,
                             (int)std::floor(std::fmod(beat < 0 ? beat + 1e6 * QUANTUM : beat, QUANTUM)) + 1,
-                            errors ? "  (network send errors)" : "");
+                            playing ? ", playing" : "", errors ? "  (network send errors)" : "");
             std::fflush(stdout);
             last_peers = peers;
             errors = 0;
