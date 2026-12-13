@@ -1,0 +1,42 @@
+# Builds the bridge for Windows and macOS. Runs on a version tag (v0.1.0 ...) and by hand
+# (Actions > Build > Run workflow). A tag also makes a GitHub release with both files attached.
+name: Build
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            file: link-udp-bridge-windows.exe
+            built: build/Release/link-udp-bridge.exe
+            arch: ""
+          - os: macos-latest
+            file: link-udp-bridge-mac
+            built: build/link-udp-bridge
+            arch: "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build
+        shell: bash
+        run: |
+          VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || VER="dev-${GITHUB_SHA::7}"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBRIDGE_VERSION="$VER" "${{ matrix.arch }}"
+          cmake --build build --config Release --target link-udp-bridge
+          cp "${{ matrix.built }}" "${{ matrix.file }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.file }}
+          path: ${{ matrix.file }}
+      - if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.file }}
