@@ -1,5 +1,6 @@
 # Builds the bridge for Windows and macOS. Runs on a version tag (v0.1.0 ...) and by hand
-# (Actions > Build > Run workflow). A tag also makes a GitHub release with both files attached.
+# (Actions > Build > Run workflow). A tag also makes a GitHub release with both programs, the license (LICENSE.md) and the
+# complete source they were built from (Link and its own submodules included, which GitHub's source zip leaves out).
 name: Build
 on:
   push:
@@ -25,6 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Pack the source
+        if: runner.os == 'macOS'
+        run: tar -czf "$RUNNER_TEMP/link-udp-bridge-source.tar.gz" --exclude=.git -C "$GITHUB_WORKSPACE" . && mv "$RUNNER_TEMP/link-udp-bridge-source.tar.gz" .
       - name: Build
         shell: bash
         run: |
@@ -39,4 +43,7 @@ jobs:
       - if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.file }}
+          files: |
+            ${{ matrix.file }}
+            ${{ runner.os == 'macOS' && 'LICENSE.md' || '' }}
+            ${{ runner.os == 'macOS' && 'link-udp-bridge-source.tar.gz' || '' }}
