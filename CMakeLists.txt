@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(link_udp_bridge CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(BRIDGE_VERSION "0.1.0" CACHE STRING "version shown by the bridge")
+set(BRIDGE_VERSION "0.2.0" CACHE STRING "version shown by the bridge")
 
 include(third_party/link/AbletonLinkConfig.cmake)
 add_executable(link-udp-bridge src/main.cpp)

@@ -5,9 +5,10 @@ program or device on the network (lighting, visuals, a microcontroller, a script
 on one UDP port, without building Link in.
 
 It **only follows** the session. It never changes the tempo or moves the beat, so it can't affect anyone's decks or set.
-While no other Link app is around it joins Link only briefly every few seconds, with a brand-new session each time.
-Link keeps the older of two sessions, so the bridge's placeholder tempo (120 BPM) doesn't reach a DJ app that turns
-Link on later. Turning Link on in the DJ app before starting the bridge is still the safest order.
+It joins Link only after it has heard another Link app for a moment, and leaves as soon as it is alone, so it doesn't matter
+which you start first: the bridge or Link in the DJ app. Run only one bridge on a network: two would keep each other
+in Link, and the next DJ app would join the session they hold. If a DJ app crashes, or its computer drops off the network,
+wait 2 seconds before turning Link on in another one: the bridge needs that long to notice and leave the old session.
 
 ## Using It
 
