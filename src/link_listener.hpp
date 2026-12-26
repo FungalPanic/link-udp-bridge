@@ -93,7 +93,7 @@ private:
     // (moving `s` into sockets_ keeps its mpImpl, so that is how a message finds the socket it came in on)
     void receive(Socket& s) {
         auto* impl = s.mpImpl.get();
-        s.receive([this, impl](const ableton::discovery::UdpEndpoint&, const uint8_t* b, const uint8_t* e) {
+        s.receive([this, impl](const ableton::discovery::UdpEndpoint&, auto b, auto e) {
             heard(b, e);
             listen_again(impl);
         });
@@ -107,7 +107,8 @@ private:
             }
     }
 
-    void heard(const uint8_t* b, const uint8_t* e) {
+    template <typename It>
+    void heard(It b, It e) {
         namespace v1 = ableton::discovery::v1;
         const auto header = v1::parseMessageHeader<Id>(b, e).first;
         std::lock_guard<std::mutex> lock(guard_);
