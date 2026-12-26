@@ -2,13 +2,16 @@
 // on, Traktor, Ableton Live, ...) and sends its tempo and beat as plain OSC over UDP, so any program on the network
 // (lighting, visuals, a microcontroller) can follow Link without carrying Link itself.
 //
-// Follower only: it never sets the session's tempo or moves its beat, so it can't pull anyone's decks.
+// Follower only: it never sets the session's tempo or moves its beat, and it joins Link only while there is a session to
+// follow, so its own placeholder session can't pull anyone's decks.
 //
 // Sends 20 times a second, by UDP broadcast to port 9101 (or to one address with --to), one OSC 1.0 message:
 //   /link/state ,iidddi  version (1), peers, bpm, beat (quantum 4, at the bridge's time), bridge time (s),
 //                       playing (the session's start/stop: 1 playing, 0 stopped or not sent by any app)
 //
 // Licence: GPL-2.0-or-later (it uses Ableton Link, GPL-2.0-or-later). See LICENSE.
+
+#include "link_listener.hpp"
 
 #include <ableton/Link.hpp>
 
@@ -46,7 +49,15 @@ namespace {
 constexpr int PORT = 9101;
 constexpr double QUANTUM = 4.0;
 constexpr int PROTOCOL = 1;
-constexpr int PROBE_MS = 1500, CYCLE_MS = 5000;
+// When the bridge joins Link. Link merges two sessions into the older one, but picks one by a random id when they started
+// less than 0.5 s apart, so the bridge must start its own clearly later than the session it wants to follow.
+constexpr std::chrono::milliseconds SETTLED{1500};    // an app must have been in Link this long
+constexpr std::chrono::seconds JOIN_LIMIT{3};         // in Link without having found the app's session: leave
+constexpr std::chrono::seconds GONE{2};               // an app not heard for this long has crashed or lost the network
+                                                      // (Link itself waits 5 s, and would keep its session until then)
+constexpr std::chrono::seconds OWN_VOICE{1};          // on one computer the bridge hears itself too, first within this
+                                                      // time of joining: what comes later is another app
+constexpr std::chrono::seconds REFRESH{5};            // look for new network interfaces
 std::atomic<bool> running{true};
 
 void put_padded(std::vector<uint8_t>& o, const char* s) {
@@ -129,26 +140,39 @@ int main(int argc, char** argv) {
 
     ableton::Link link(120.0);   // (our own tempo until we find the session; we never change the session's)
     link.enableStartStopSync(true);   // (to hear the session's start/stop; we never start or stop it)
-    link.enable(true);
+    LinkListener listener;
     std::printf("Link UDP Bridge %s\n", BRIDGE_VERSION);
     std::printf("Sending to %s, port %d. Leave this window open while you play; Ctrl+C to stop.\n\n", to.c_str(), PORT);
     std::printf("In rekordbox: Performance mode, then turn on LINK at the top of the screen.\n\n");
 
     int last_peers = -1, ticks = 0, errors = 0;
     const auto start = link.clock().micros();
-    auto fresh_at = start;
+    std::vector<LinkListener::Id> following;   // the other apps heard in Link
+    auto joined = std::chrono::steady_clock::now(), refreshed = joined;
+    bool found = false;   // has the bridge shared a session since it joined?
     while (running) {
         auto now = link.clock().micros();
-        // Alone, the bridge is in Link only PROBE_MS out of every CYCLE_MS, starting a new session each time (Link does
-        // on every switch-on). Link merges two sessions into the OLDER one, so a DJ app that turns Link on while the
-        // bridge is out of the session, or has had it on for longer than the probe, keeps its own tempo: the bridge's
-        // placeholder 120 BPM doesn't reach the DJ's decks. Once it finds a peer, it stays.
-        if (link.numPeers() == 0) {
-            const auto age = now - fresh_at;
-            if (link.isEnabled() && age > std::chrono::milliseconds(PROBE_MS)) link.enable(false);
-            if (!link.isEnabled() && age > std::chrono::milliseconds(CYCLE_MS)) {
+        const auto tick = std::chrono::steady_clock::now();
+        if (tick - refreshed > REFRESH) {
+            listener.refresh();
+            refreshed = tick;
+        }
+        // Out of Link until an app has been heard long enough, and out again as soon as the bridge is alone: a session of
+        // the bridge's own must never be there for a DJ app that turns Link on.
+        if (!link.isEnabled()) {
+            following = listener.ready(SETTLED);
+            if (!following.empty()) {
                 link.enable(true);
-                fresh_at = now;
+                joined = tick;
+                found = false;
+            }
+        } else {
+            found = found || link.numPeers() > 0;
+            listener.add_later(following, joined + OWN_VOICE);
+            const bool alone = found ? link.numPeers() == 0 : tick - joined > JOIN_LIMIT;
+            if (alone || !listener.any_here(following, GONE)) {
+                link.enable(false);
+                listener.forget();
             }
         }
         const auto state = link.captureAppSessionState();   // (read only: never committed back)

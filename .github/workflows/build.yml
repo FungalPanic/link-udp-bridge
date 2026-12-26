@@ -34,8 +34,20 @@ jobs:
         run: |
           VER="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || VER="dev-${GITHUB_SHA::7}"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBRIDGE_VERSION="$VER" "${{ matrix.arch }}"
-          cmake --build build --config Release --target link-udp-bridge
+          cmake --build build --config Release
           cp "${{ matrix.built }}" "${{ matrix.file }}"
+      - name: Follow the stand-in DJ (turned on after the bridge) without changing its tempo
+        shell: bash
+        run: |
+          dir="$(dirname "${{ matrix.built }}")"
+          "${{ matrix.built }}" --to 127.0.0.1 > bridge.log 2>&1 &
+          bridge=$!
+          sleep 0.5
+          "$dir/fake_dj" 128 12
+          kill $bridge || true
+          tr '\r' '\n' < bridge.log | sort | uniq -c | sort -rn | head -20
+          grep -q "128.00 BPM" bridge.log
+          ! grep -q "120.00 BPM" bridge.log
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.file }}
